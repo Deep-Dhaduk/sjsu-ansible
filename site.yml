@@ -1,0 +1,109 @@
+---
+- name: Deploy webserver on port 8080
+  hosts: web
+  become: yes
+  tags: [deploy]
+  vars:
+    web_root: /var/www/hello
+    site_conf: /etc/nginx/sites-available/hello_8080
+    site_link: /etc/nginx/sites-enabled/hello_8080
+
+  tasks:
+    - name: Ensure apt cache is updated
+      ansible.builtin.apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install Nginx
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+
+    - name: Create web root directory
+      ansible.builtin.file:
+        path: "{{ web_root }}"
+        state: directory
+        owner: www-data
+        group: www-data
+        mode: '0755'
+
+    - name: Deploy index.html from template
+      ansible.builtin.template:
+        src: templates/index.html.j2
+        dest: "{{ web_root }}/index.html"
+        owner: www-data
+        group: www-data
+        mode: '0644'
+
+    - name: Deploy Nginx server block for port 8080
+      ansible.builtin.template:
+        src: templates/nginx_hello.j2
+        dest: "{{ site_conf }}"
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Reload nginx
+
+    - name: Enable site by symlink
+      ansible.builtin.file:
+        src: "{{ site_conf }}"
+        dest: "{{ site_link }}"
+        state: link
+      notify: Reload nginx
+
+    - name: Disable default site if present
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Reload nginx
+
+    - name: Ensure nginx is running and enabled
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: yes
+
+  handlers:
+    - name: Reload nginx
+      ansible.builtin.service:
+        name: nginx
+        state: restarted
+
+# -------------------- UNDEPLOY --------------------
+
+- name: Un-deploy webserver resources
+  hosts: web
+  become: yes
+  tags: [undeploy]
+  vars:
+    web_root: /var/www/hello
+    site_conf: /etc/nginx/sites-available/hello_8080
+    site_link: /etc/nginx/sites-enabled/hello_8080
+
+  tasks:
+    - name: Stop nginx (if running)
+      ansible.builtin.service:
+        name: nginx
+        state: stopped
+      ignore_errors: yes
+
+    - name: Remove site symlink
+      ansible.builtin.file:
+        path: "{{ site_link }}"
+        state: absent
+
+    - name: Remove site config
+      ansible.builtin.file:
+        path: "{{ site_conf }}"
+        state: absent
+
+    - name: Remove web root
+      ansible.builtin.file:
+        path: "{{ web_root }}"
+        state: absent
+
+    - name: Remove nginx package
+      ansible.builtin.apt:
+        name: nginx
+        state: absent
+        purge: yes
